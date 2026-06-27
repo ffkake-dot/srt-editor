@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SRT修正ツール</title>
+<style>
+  :root{
+    --bg:#1e1e1e; --panel:#262626; --border:#3a3a3a; --accent:#3b82f6;
+    --text:#e5e5e5; --muted:#9a9a9a; --row-alt:#242424;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; font-family:"Segoe UI","Hiragino Sans",sans-serif;
+    background:var(--bg); color:var(--text);
+  }
+  header{
+    padding:14px 20px; border-bottom:1px solid var(--border);
+    display:flex; align-items:center; gap:16px; flex-wrap:wrap;
+  }
+  header h1{font-size:16px; margin:0; font-weight:600;}
+  .toolbar{
+    display:flex; gap:10px; flex-wrap:wrap; padding:12px 20px;
+    border-bottom:1px solid var(--border); background:var(--panel);
+  }
+  .group{
+    display:flex; gap:6px; align-items:center; padding:6px 10px;
+    border:1px solid var(--border); border-radius:8px; background:#2c2c2c;
+  }
+  .group span.label{font-size:12px; color:var(--muted); margin-right:4px;}
+  button{
+    background:#3a3a3a; color:var(--text); border:1px solid var(--border);
+    border-radius:6px; padding:7px 12px; font-size:13px; cursor:pointer;
+  }
+  button:hover{background:#454545;}
+  button.primary{background:var(--accent); border-color:var(--accent); color:#fff;}
+  button.primary:hover{background:#2563eb;}
+  button:disabled{opacity:.4; cursor:not-allowed;}
+  input[type=file]{display:none;}
+  .status{font-size:12px; color:var(--muted); padding:0 20px 10px;}
+  .table-wrap{overflow:auto; height:calc(100vh - 150px);}
+  table{width:100%; border-collapse:collapse; font-size:13px;}
+  thead th{
+    position:sticky; top:0; background:#1b1b1b; color:var(--muted);
+    text-align:left; padding:8px 10px; border-bottom:1px solid var(--border);
+    font-weight:600; z-index:2;
+  }
+  tbody tr:nth-child(odd){background:var(--row-alt);}
+  tbody td{
+    padding:6px 10px; border-bottom:1px solid #303030; vertical-align:top;
+  }
+  td.idx{color:var(--muted); width:40px;}
+  td.time input{
+    width:110px; background:#1b1b1b; color:#8ab4f8; border:1px solid var(--border);
+    border-radius:4px; padding:4px 6px; font-size:12px;
+  }
+  td.en, td.ja{
+    min-width:300px; outline:none; white-space:pre-wrap; word-break:break-word;
+  }
+  td.en[contenteditable], td.ja[contenteditable]{
+    background:#1b1b1b; border:1px solid transparent; border-radius:4px;
+  }
+  td.en[contenteditable]:focus, td.ja[contenteditable]:focus{
+    border-color:var(--accent);
+  }
+  td.del{width:30px; text-align:center;}
+  td.del button{padding:3px 7px; font-size:12px; background:#4a2222; border-color:#5c2b2b;}
+  td.del button:hover{background:#5c2b2b;}
+  .empty{
+    padding:60px 20px; text-align:center; color:var(--muted); font-size:14px;
+  }
+  .addrow{margin:14px 20px;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📝 SRT修正ツール</h1>
+  <span class="status" id="summary" style="padding:0;"></span>
+</header>
+
+<div class="toolbar">
+  <div class="group">
+    <span class="label">原文 (英語)</span>
+    <button onclick="document.getElementById('fileEn').click()">インポート</button>
+    <input type="file" id="fileEn" accept=".srt" onchange="importSrt(event,'en')">
+    <button class="primary" onclick="downloadSrt('en')">DL</button>
+  </div>
+  <div class="group">
+    <span class="label">日本語</span>
+    <button onclick="document.getElementById('fileJa').click()">インポート</button>
+    <input type="file" id="fileJa" accept=".srt" onchange="importSrt(event,'ja')">
+    <button class="primary" onclick="downloadSrt('ja')">DL</button>
+  </div>
+  <div class="group">
+    <button onclick="addRow()">＋行を追加</button>
+    <button onclick="clearAll()">全消去</button>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<div class="table-wrap">
+  <table id="tbl">
+    <thead>
+      <tr>
+        <th style="width:40px;">#</th>
+        <th style="width:120px;">開始</th>
+        <th style="width:120px;">終了</th>
+        <th>英語（原文）</th>
+        <th>日本語（編集可）</th>
+        <th style="width:30px;"></th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div class="empty" id="emptyMsg">SRTファイルをインポートしてください（原文・日本語どちらからでも可）</div>
+</div>
+
+<script>
+// rows: [{start, end, en, ja}]
+let rows = [];
+
+function parseSrt(text){
+  text = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  if(!text) return [];
+  const blocks = text.split(/\n\s*\n/);
+  const out = [];
+  for(const block of blocks){
+    const lines = block.split("\n").filter(l => l.trim() !== "");
+    if(lines.length < 2) continue;
+    let i = 0;
+    if(/^\d+$/.test(lines[0].trim())) i = 1;
+    const timeLine = lines[i];
+    const m = timeLine.match(/(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})/);
+    if(!m) continue;
+    const start = m[1].replace(".", ",");
+    const end = m[2].replace(".", ",");
+    const textLines = lines.slice(i + 1);
+    out.push({start, end, text: textLines.join("\n")});
+  }
+  return out;
+}
+
+function buildSrt(list, getText){
+  return list.map((r, idx) => {
+    return `${idx + 1}\n${r.start} --> ${r.end}\n${getText(r)}\n`;
+  }).join("\n");
+}
+
+function importSrt(event, lang){
+  const file = event.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const parsed = parseSrt(e.target.result);
+    if(rows.length === 0){
+      rows = parsed.map(p => ({
+        start: p.start, end: p.end,
+        en: lang === 'en' ? p.text : '',
+        ja: lang === 'ja' ? p.text : '',
+      }));
+    } else {
+      // 既存行とインデックスで対応付け。件数が違う場合は不足分を追加
+      const max = Math.max(rows.length, parsed.length);
+      for(let i = 0; i < max; i++){
+        if(!rows[i]) rows[i] = {start:'', end:'', en:'', ja:''};
+        if(parsed[i]){
+          rows[i].start = rows[i].start || parsed[i].start;
+          rows[i].end = rows[i].end || parsed[i].end;
+          rows[i][lang] = parsed[i].text;
+        }
+      }
+    }
+    render();
+    setStatus(`${lang === 'en' ? '原文' : '日本語'}を読込: ${parsed.length} 件`);
+  };
+  reader.readAsText(file, "UTF-8");
+  event.target.value = "";
+}
+
+function downloadSrt(lang){
+  if(rows.length === 0){ setStatus("データがありません"); return; }
+  syncFromDom();
+  const content = buildSrt(rows, r => (lang === 'en' ? r.en : r.ja) || "");
+  const blob = new Blob([content], {type: "text/plain;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = lang === 'en' ? "english.srt" : "japanese.srt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function addRow(){
+  syncFromDom();
+  const last = rows[rows.length - 1];
+  rows.push({
+    start: last ? last.end : "00:00:00,000",
+    end: last ? last.end : "00:00:00,000",
+    en: "", ja: "",
+  });
+  render();
+}
+
+function deleteRow(idx){
+  syncFromDom();
+  rows.splice(idx, 1);
+  render();
+}
+
+function clearAll(){
+  if(rows.length && !confirm("全ての行を削除します。よろしいですか？")) return;
+  rows = [];
+  render();
+}
+
+function syncFromDom(){
+  const trs = document.querySelectorAll("#tbody tr");
+  trs.forEach((tr, idx) => {
+    if(!rows[idx]) return;
+    rows[idx].start = tr.querySelector(".start-input").value;
+    rows[idx].end = tr.querySelector(".end-input").value;
+    rows[idx].en = tr.querySelector(".en").innerText.replace(/\n$/, "");
+    rows[idx].ja = tr.querySelector(".ja").innerText.replace(/\n$/, "");
+  });
+}
+
+function render(){
+  const tbody = document.getElementById("tbody");
+  const emptyMsg = document.getElementById("emptyMsg");
+  tbody.innerHTML = "";
+  emptyMsg.style.display = rows.length === 0 ? "block" : "none";
+
+  rows.forEach((r, idx) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="idx">${idx + 1}</td>
+      <td class="time"><input class="start-input" value="${escapeAttr(r.start)}" onchange="syncFromDom()"></td>
+      <td class="time"><input class="end-input" value="${escapeAttr(r.end)}" onchange="syncFromDom()"></td>
+      <td class="en" contenteditable="true" oninput="syncFromDom()">${escapeHtml(r.en)}</td>
+      <td class="ja" contenteditable="true" oninput="syncFromDom()">${escapeHtml(r.ja)}</td>
+      <td class="del"><button onclick="deleteRow(${idx})">✕</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+  updateSummary();
+}
+
+function escapeHtml(str){
+  return (str || "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+}
+function escapeAttr(str){
+  return (str || "").replace(/"/g, "&quot;");
+}
+
+function setStatus(msg){
+  document.getElementById("status").textContent = msg;
+}
+
+function updateSummary(){
+  document.getElementById("summary").textContent = rows.length ? `${rows.length} 件` : "";
+}
+
+render();
+</script>
+
+</body>
+</html>
